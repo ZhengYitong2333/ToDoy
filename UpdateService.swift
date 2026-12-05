@@ -28,6 +28,15 @@ struct AppRelease: Decodable {
     let assets: [Asset]
     var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name }
     var package: Asset? { assets.first { $0.name == "ToDoy-\(version).dmg" } }
+    var notesPreview: String {
+        let lines = (body ?? "").split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        return lines.prefix(3).map { line in
+            if line.hasPrefix("- ") || line.hasPrefix("* ") { return "• " + line.dropFirst(2) }
+            return line
+        }.joined(separator: "\n")
+    }
     func isNewer(than current: String) -> Bool {
         guard !draft, !prerelease, let remote = AppVersion(version), let local = AppVersion(current) else { return false }
         return remote > local
@@ -122,20 +131,26 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
 }
 
 @MainActor final class UpdateService: ObservableObject {
-    static let releasesURL = URL(string: "https://github.com/ZhengYitong2333/ToDoy/releases/latest")!
+    enum Phase {
+        case downloading, verifying, restarting
+    }
+
+    static let releasesURL = URL(string: "https://github.com/ZhengYitong2333/ToDoy/releases")!
     let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-    @Published private(set) var available: AppRelease?
+    @Published private var latest: AppRelease?
+    @Published private var skippedVersion: String?
+    @Published private var showSkippedRelease = false
     @Published private(set) var checking = false
-    @Published private(set) var phase: String?
+    @Published private(set) var phase: Phase?
     @Published private(set) var progress = 0.0
     @Published private(set) var error: String?
     @Published private(set) var lastChecked: Date?
     @Published private(set) var ready: URL?
-    @Published var automatic = UserDefaults.standard.object(forKey: "updates.automatic") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(automatic, forKey: "updates.automatic") }
+    @Published var automatic: Bool {
+        didSet { defaults.set(automatic, forKey: "updates.automatic") }
     }
-    @Published var proxy = UserDefaults.standard.string(forKey: "updates.proxy") ?? "" {
-        didSet { UserDefaults.standard.set(proxy, forKey: "updates.proxy") }
+    @Published var proxy: String {
+        didSet { defaults.set(proxy, forKey: "updates.proxy") }
     }
     private func session() throws -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -156,17 +171,26 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
         }
         return URLSession(configuration: configuration)
     }
+    private let defaults: UserDefaults
     private var lastAttempt = Date.distantPast
+    private var manualCheckRequested = false
     private var operation: Task<Void, Never>?
     private var workspace: URL?
     private var timer: Timer?
-    var hasUpdate: Bool { available != nil }
-    init() {
-        if let data = UserDefaults.standard.data(forKey: "updates.lastRelease"),
+    var hasUpdate: Bool { latest != nil && latest?.version != skippedVersion }
+    var hasSkippedUpdate: Bool { latest != nil && !hasUpdate }
+    var available: AppRelease? { hasUpdate || showSkippedRelease ? latest : nil }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        automatic = defaults.object(forKey: "updates.automatic") as? Bool ?? true
+        proxy = defaults.string(forKey: "updates.proxy") ?? ""
+        skippedVersion = defaults.string(forKey: "updates.skippedVersion")
+        if let data = defaults.data(forKey: "updates.lastRelease"),
            let release = try? JSONDecoder().decode(AppRelease.self, from: data), release.isNewer(than: currentVersion) {
-            available = release
+            latest = release
         }
-        lastChecked = UserDefaults.standard.object(forKey: "updates.lastChecked") as? Date
+        lastChecked = defaults.object(forKey: "updates.lastChecked") as? Date
     }
     private func retryConnection<T>(_ action: () async throws -> T) async throws -> T {
         do { return try await action() }
@@ -193,10 +217,15 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
     }
     @MainActor func checkAutomatically() {
         guard automatic, Date().timeIntervalSince(lastAttempt) >= 900 else { return }
-        check()
+        check(manual: false)
     }
-    @MainActor func check() {
-        guard !checking, phase == nil, ready == nil else { return }
+    @MainActor func check(manual: Bool = true) {
+        if checking {
+            if manual { manualCheckRequested = true }
+            return
+        }
+        guard phase == nil, ready == nil else { return }
+        manualCheckRequested = manual
         checking = true
         lastAttempt = Date()
         Task { @MainActor in
@@ -214,22 +243,31 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
                     throw UpdateFailure(message: "暂时无法检查更新，请稍后重试。")
                 }
                 let release = try JSONDecoder().decode(AppRelease.self, from: data)
-                available = release.isNewer(than: currentVersion) ? release : nil
+                latest = release.isNewer(than: currentVersion) ? release : nil
+                showSkippedRelease = manualCheckRequested
                 lastChecked = Date()
-                UserDefaults.standard.set(data, forKey: "updates.lastRelease")
-                UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
+                defaults.set(data, forKey: "updates.lastRelease")
+                defaults.set(lastChecked, forKey: "updates.lastChecked")
                 // Keep installer recovery messages visible until the next user action.
-                if error?.hasPrefix("更新安装失败") != true { error = nil }
+                if manualCheckRequested || error?.hasPrefix("更新安装失败") != true { error = nil }
             } catch { self.error = "检查更新失败：\(error.localizedDescription)" }
         }
     }
-    @MainActor func download() {
-        guard let release = available, phase == nil, ready == nil, !checking else { return }
+    func skip(_ release: AppRelease) {
+        guard available?.version == release.version, phase == nil, ready == nil, !checking else { return }
+        skippedVersion = release.version
+        defaults.set(skippedVersion, forKey: "updates.skippedVersion")
+        showSkippedRelease = false
+        error = nil
+    }
+    @MainActor func download(_ offered: AppRelease, then install: @escaping () -> Void) {
+        guard let release = available, release.version == offered.version,
+              phase == nil, ready == nil, !checking else { return }
         guard let asset = release.package, AppRelease.trustedDownload(asset.browser_download_url),
               let digest = asset.digest, digest.range(of: "^sha256:[0-9a-f]{64}$", options: .regularExpression) != nil else {
             error = "新版尚未上传完整的通用安装包，请稍后检查或打开 Release 页面。"; return
         }
-        phase = "正在下载更新…"; error = nil; progress = 0
+        phase = .downloading; error = nil; progress = 0
         operation = Task { @MainActor [self] in
             let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("ToDoy/Updates.noindex/\(UUID().uuidString)")
@@ -251,7 +289,7 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
                 let size = try FileManager.default.attributesOfItem(atPath: dmg.path)[.size] as? NSNumber
                 guard size?.intValue == asset.size else { throw UpdateFailure(message: "安装包下载不完整，请重试。") }
                 try Task.checkCancellation()
-                phase = "正在校验安装包…"
+                phase = .verifying
                 let installed = Bundle.main.bundleURL
                 let candidate = try await Task.detached {
                     try UpdateFiles.prepare(dmg: dmg, root: root, version: release.version, digest: digest, installedApp: installed)
@@ -265,9 +303,13 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
                 }
             }
             phase = nil; operation = nil
+            if ready != nil { install() }
         }
     }
-    @MainActor func cancelDownload() { operation?.cancel() }
+    @MainActor func cancelDownload() {
+        guard phase == .downloading else { return }
+        operation?.cancel()
+    }
     @MainActor func install() -> Bool {
         guard let ready, let workspace, phase == nil else { return false }
         let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
@@ -288,7 +330,7 @@ private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
             process.arguments = [copy.path, String(ProcessInfo.processInfo.processIdentifier), ready.path, target.path, resultFile.path]
             process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
             try process.run()
-            phase = "正在重新启动…"
+            phase = .restarting
             return true
         } catch { self.error = error.localizedDescription; return false }
     }

@@ -124,8 +124,6 @@ struct Board: View {
     @ObservedObject var app: Controller
     @ObservedObject var background: BackgroundSettings
     @ObservedObject var updates: UpdateService
-    @State private var backgroundPreferences = false
-    @State private var softwareUpdate = false
     @AppStorage("list.displayOptions") private var displayOptionsData = Data()
     @State private var scope = Scope.today
     @State private var selectedList: UUID?
@@ -195,10 +193,11 @@ struct Board: View {
                             }.pickerStyle(.inline)
                         } label: { Label("排序", systemImage: "arrow.up.arrow.down") }
                         Divider()
-                        Button("更改背景…", systemImage: "photo") { backgroundPreferences = true }
+                        Button("设置…", systemImage: "gearshape") { app.openSettings() }
+                        Button("更改背景…", systemImage: "photo") { app.showSettings(.appearance) }
                         Button(updates.hasUpdate ? "软件更新 · 有新版本" : "软件更新…", systemImage: "arrow.down.circle") {
-                            softwareUpdate = true
-                            updates.check()
+                            app.showSettings(.about)
+                            updates.checkAutomatically()
                         }
                         if (scope != .done && scope != .overdue) || selectedList != nil || !query.isEmpty {
                             Button(displayOptions.hideCompleted ? "显示已完成任务" : "隐藏已完成任务",
@@ -317,10 +316,6 @@ struct Board: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in today = Date() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in today = Date() }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { today = $0 }
-        .sheet(isPresented: $backgroundPreferences) { BackgroundPreferences(settings: background) }
-        .sheet(isPresented: $softwareUpdate) {
-            SoftwareUpdateView(updates: updates, install: app.installUpdate)
-        }
         .sheet(item: $listEditor) { list in
             ListNameForm(list: list, lists: store.lists) { updated in
                 if store.saveList(updated) { select(updated); listEditor = nil }

@@ -69,7 +69,7 @@ macOS 15+ · Apple Silicon / Intel · SwiftUI / AppKit / WidgetKit
 | 动漫 | 4 张 | 海边列车、雨夜街角、夏日坡道、星空观测站 |
 | 科技 | 4 款 | 数字夜幕、星际、翡翠芯片、轨道空间站 |
 
-打开右上角「···」→「更改背景…」，可以选择内置背景、导入本地图片、调整遮罩深浅。
+通过菜单栏「ToDoy → 设置…」（⌘,）打开「外观」，也可以从任务窗口右上角「… → 更改背景…」直达。这里可以选择内置背景、导入本地图片、调整遮罩深浅。
 
 ![背景设置界面，包含分类、定时更换和遮罩调节](docs/images/background-settings.png)
 
@@ -90,13 +90,13 @@ macOS 15+ · Apple Silicon / Intel · SwiftUI / AppKit / WidgetKit
 
 ### 应用内更新
 
-右上角「… → 软件更新」可检查 GitHub 正式 Release。发现更高版本时，「…」显示红点；已知的新版本会保留提醒，直到安装完成。默认启动、回到应用（距上次尝试至少 15 分钟）及每小时检查，可关闭自动检查。
+打开「设置 → 关于与更新」可以查看当前版本、上次检查时间和新版说明。可从菜单栏「ToDoy → 检查更新…」手动检查 GitHub 正式 Release。默认启动、回到应用（距上次尝试至少 15 分钟）及每小时检查，发现新版本后，任务窗口的「…」和设置侧栏显示红点。
 
-点击「下载更新」，完成校验后选择「安装并重新启动」。更新会保留本机任务、壁纸和输入草稿；详情编辑和快速输入尚未保存时，会先询问保存。安装替换失败会尝试恢复旧应用。请从可写的应用程序目录运行，不支持直接在 DMG 内更新。
+发现新版本后，点击「立即更新…」选择更新、稍后或跳过此版本。确认后自动下载、校验、安装并重新启动，下载期间可取消。「跳过此版本」隐藏该版本的自动提醒，手动检查仍可重新查看，新版本会继续提示。更新保留本机任务和偏好，重启前会处理未保存的任务详情和快速输入。安装替换失败会尝试恢复旧应用。请从可写的应用程序目录运行 ToDoy。
 
 新 Release 需要上传 `ToDoy-版本号.dmg` 通用包，主程序和小组件的版本、构建号须一致；更新器使用 [GitHub Release API](https://docs.github.com/en/rest/releases/releases) 返回的 SHA-256 校验下载文件，并检查签名、应用身份、系统版本及架构。草稿和预发布版本不会触发更新。1.5.x 不含更新器，首次需手动安装包含此功能的版本。
 
-「网络设置」可填写仅供更新使用的 HTTP / SOCKS5 代理，留空沿用系统代理。实现使用 [Apple URLSession 代理配置](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/proxyconfigurations)，不会改变系统网络设置。
+「更新代理」可填写仅供软件更新使用的 HTTP / SOCKS5 代理，留空沿用系统代理。相关实现使用 [Apple URLSession 代理配置](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/proxyconfigurations)。
 
 
 ## 本地数据
@@ -140,7 +140,7 @@ cd ToDoy
 | main.swift | 应用生命周期、窗口与任务详情状态 |
 | Views.swift | 任务界面、输入区、详情侧栏与菜单 |
 | Todo.swift / Store.swift | 数据模型、本地持久化与排序 |
-| UpdateService.swift / SoftwareUpdateView.swift | 版本检查、下载校验与更新界面 |
+| UpdateService.swift / SoftwareUpdateView.swift | 版本检查、下载校验、设置导航及关于与更新界面 |
 | script/install-update.sh | 应用替换、重新启动与失败恢复 |
 | Reminders.swift | 系统通知授权、调度、取消及点击处理 |
 | TaskScheduleViews.swift | 重复规则选择与通知状态 |

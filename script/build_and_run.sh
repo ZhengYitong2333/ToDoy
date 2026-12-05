@@ -56,7 +56,7 @@ cp Widget/Info.plist "$ext/Contents/"
 # WidgetKit validates each timeline against the installed host and extension build.
 build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Info.plist)
 [[ "$build" == <-> ]] || exit 1
-if [[ -f "$app/Contents/Info.plist" ]]; then
+if ! $package_mode && [[ -f "$app/Contents/Info.plist" ]]; then
   previous=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")
   [[ "$previous" == <-> ]] || exit 1
   if (( previous >= build )); then

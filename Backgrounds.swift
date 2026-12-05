@@ -210,16 +210,11 @@ struct TaskBackground: View {
 
 struct BackgroundPreferences: View {
     @ObservedObject var settings: BackgroundSettings
-    @Environment(\.dismiss) private var dismiss
     @State private var category = "全部"
     private let categories = ["全部", "GG和小屁", "炫酷", "田园", "风景", "动漫", "科技"]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("背景设置").font(.title2.bold())
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
+            Text("壁纸").font(.title2.bold())
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(categories, id: \.self) { item in
@@ -248,6 +243,7 @@ struct BackgroundPreferences: View {
                                 Text(wallpaper.name).font(.subheadline).foregroundStyle(.primary)
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                            .accessibilityAddTraits(settings.selected == wallpaper.id ? .isSelected : [])
                     }
                 }
             }
@@ -281,6 +277,6 @@ struct BackgroundPreferences: View {
                 Slider(value: $settings.dim, in: 0...0.65)
                 Text("\(Int(settings.dim * 100))%").monospacedDigit().frame(width: 35)
             }
-        }.padding(22).frame(width: 520, height: 490)
+        }.padding(22)
     }
 }

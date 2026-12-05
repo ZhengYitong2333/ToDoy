@@ -23,6 +23,9 @@ final class DetailDraft: ObservableObject {
     let updates = UpdateService()
     lazy var quickEntry = QuickEntry(store: store)
     var board: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var readyToQuitForUpdate = false
+    @Published var settingsSection = SettingsSection.appearance
     @Published private(set) var detail: DetailDraft?
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in updates.start() }
@@ -41,8 +44,14 @@ final class DetailDraft: ObservableObject {
             commands.addItem(withTitle: name, action: action, keyEquivalent: key).target = self
         }
         commands.addItem(.separator())
+        commands.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        commands.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        commands.addItem(.separator())
         commands.addItem(withTitle: "退出ToDoy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = commands
+        let fileMenu = NSMenu(title: "文件")
+        fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: "文件", action: nil, keyEquivalent: "").submenu = fileMenu
         let editMenu = NSMenu(title: "编辑")
         for (name, action, key) in [("撤销","undo:","z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             editMenu.addItem(withTitle: name, action: Selector(action), keyEquivalent: key)
@@ -59,10 +68,18 @@ final class DetailDraft: ObservableObject {
         Task { @MainActor in updates.checkAutomatically() }
     }
     @MainActor func installUpdate() {
+        guard updates.ready != nil, updates.phase == nil else { return }
         guard canLeaveDetail(), quickEntry.prepareForUpdate() else { return }
-        if updates.install() { NSApp.terminate(nil) }
+        guard updates.install() else { return }
+        Task { @MainActor in
+            await reminders.finishPendingUpdates()
+            readyToQuitForUpdate = true
+            NSApp.terminate(nil)
+        }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // AppKit waits synchronously for .terminateLater when called from the update task.
+        if readyToQuitForUpdate { return .terminateNow }
         Task { @MainActor in
             await reminders.finishPendingUpdates()
             sender.reply(toApplicationShouldTerminate: true)
@@ -82,12 +99,31 @@ final class DetailDraft: ObservableObject {
         }
     }
     func host<V: View>(_ view: V) -> NSView { NSHostingView(rootView: view.environment(\.locale, Locale(identifier: "zh_CN"))) }
+    @objc func openSettings() { showSettings() }
+    @objc func checkForUpdates() {
+        showSettings(.about)
+        updates.check()
+    }
+    func showSettings(_ section: SettingsSection? = nil) {
+        if let section { settingsSection = section }
+        if settingsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 536),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "ToDoy 设置"
+            window.isReleasedWhenClosed = false
+            window.contentView = host(ToDoySettingsView(app: self, updates: updates))
+            window.center()
+            settingsWindow = window
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
     static let newTaskRequested = Notification.Name("ToDoy.newTaskRequested")
     @objc func newTask() {
         if let board, board.isKeyWindow {
             guard board.attachedSheet == nil else { return }
             NotificationCenter.default.post(name: Self.newTaskRequested, object: nil)
-        } else if quickEntry.isKeyWindow { return }
+        } else if quickEntry.isKeyWindow || settingsWindow?.isKeyWindow == true { return }
         else { edit(Todo(day: Date())) }
     }
     @objc func openBoard() {
@@ -171,7 +207,7 @@ final class DetailDraft: ObservableObject {
 
 if CommandLine.arguments.contains("--self-check") {
     try runScheduleChecks()
-    try runUpdateChecks()
+    try MainActor.assumeIsolated { try runUpdateChecks() }
     let calendar = Calendar.current
     let today = calendar.date(from: DateComponents(year: 2026, month: 11, day: 21, hour: 12))!
     let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!

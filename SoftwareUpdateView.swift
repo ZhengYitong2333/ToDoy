@@ -1,198 +1,217 @@
 import SwiftUI
 
-struct SoftwareUpdateView: View {
-    @ObservedObject var updates: UpdateService
-    let install: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var networkExpanded = false
-    private let accent = Color(red: 0.08, green: 0.53, blue: 0.40)
-    private var busy: Bool { updates.checking || updates.phase != nil }
+enum SettingsSection: String, CaseIterable {
+    case appearance = "外观"
+    case about = "关于与更新"
 
-    private var statusTitle: String {
-        if let phase = updates.phase { return phase }
-        if updates.checking { return "正在检查更新" }
-        if updates.ready != nil { return "更新已准备就绪" }
-        if let release = updates.available { return "新版本 \(release.version) 已发布" }
-        if updates.error != nil { return "暂时无法检查更新" }
-        return updates.lastChecked == nil ? "让 ToDoy 保持最新" : "你正在使用最新版本"
-    }
-    private var statusSubtitle: String {
-        if let phase = updates.phase {
-            return phase == "正在下载更新…" ? "下载将在后台进行，你可以继续使用 ToDoy。" : "更新处理中，任务与设置会保留。"
-        }
-        if updates.checking { return "正在获取最新的正式版本…" }
-        if updates.ready != nil { return "安装后自动重启，任务与设置会保留。" }
-        if updates.hasUpdate { return "升级 ToDoy，体验新的功能与改进。" }
-        if updates.error != nil { return "请稍后重试，或检查下方的网络设置。" }
-        if let checked = updates.lastChecked {
-            return "上次检查 " + checked.formatted(date: .abbreviated, time: .shortened)
-        }
-        return "获取最新功能和问题修复。"
-    }
-    private var statusSymbol: String {
-        if busy { return "arrow.triangle.2.circlepath" }
-        if updates.ready != nil { return "checkmark.seal.fill" }
-        if updates.hasUpdate { return "arrow.down.circle.fill" }
-        return updates.error == nil ? "checkmark.circle.fill" : "wifi.exclamationmark"
-    }
-
-    var body: some View {
-        VStack(spacing: 20) {
-            header
-            statusCard
-            if let error = updates.error {
-                Label {
-                    Text(error).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                } icon: { Image(systemName: "exclamationmark.circle") }
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let release = updates.available { releaseNotes(release) }
-            preferences
-            footer
-        }
-        .padding(24).frame(width: 448)
-        .background(.regularMaterial)
-        .tint(accent)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            if let icon = NSImage(named: "Todo") ?? NSImage(contentsOfFile: Bundle.main.path(forResource: "Todo", ofType: "icns") ?? "") {
-                Image(nsImage: icon).resizable().frame(width: 48, height: 48)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("软件更新").font(.system(size: 19, weight: .semibold))
-                Text("ToDoy · 当前版本 \(updates.currentVersion)")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(UpdateButtonStyle(accent: accent, compact: true))
-            .keyboardShortcut(.cancelAction).accessibilityLabel("关闭软件更新").help("关闭")
-        }
-    }
-
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                Group {
-                    if busy { ProgressView().controlSize(.small).frame(width: 26, height: 26) }
-                    else { Image(systemName: statusSymbol).font(.system(size: 25, weight: .medium)) }
-                }.foregroundStyle(updates.error != nil && !updates.hasUpdate ? Color.orange : accent)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(statusTitle).font(.system(size: 16, weight: .semibold))
-                    Text(statusSubtitle).font(.system(size: 12)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if updates.phase == "正在下载更新…" {
-                HStack(spacing: 10) {
-                    ProgressView(value: updates.progress)
-                    Text(updates.progress, format: .percent.precision(.fractionLength(0)))
-                        .font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(18)
-        .background(LinearGradient(colors: [accent.opacity(0.11), accent.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(accent.opacity(0.1), lineWidth: 1))
-    }
-
-    private func releaseNotes(_ release: AppRelease) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("本次更新").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            ScrollView {
-                Text(.init(release.body ?? "包含功能改进与问题修复。"))
-                    .font(.system(size: 13)).lineSpacing(4).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 150)
-        }
-    }
-
-    private var preferences: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).frame(width: 20)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("自动检查更新").font(.system(size: 13, weight: .medium))
-                    Text("每小时检查，新版本以红点提示")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                Toggle("自动检查更新", isOn: $updates.automatic).labelsHidden().toggleStyle(.switch).controlSize(.small)
-            }.padding(14)
-            Divider().padding(.horizontal, 14)
-            VStack(alignment: .leading, spacing: 12) {
-                Button { networkExpanded.toggle() } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "network").frame(width: 20).foregroundStyle(.secondary)
-                        Text("网络设置").font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Text(updates.proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "跟随系统" : "自定义代理")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                            .rotationEffect(.degrees(networkExpanded ? 90 : 0)).foregroundStyle(.tertiary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(busy)
-                    .accessibilityLabel("网络设置，\(networkExpanded ? "已展开" : "已收起")")
-                if networkExpanded {
-                    TextField("代理地址，留空使用系统设置", text: $updates.proxy)
-                        .textFieldStyle(.roundedBorder).font(.system(size: 12)).disabled(busy)
-                    Text("支持 HTTP / SOCKS5，仅用于软件更新。")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }.padding(14)
-        }
-        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.07), lineWidth: 1))
-    }
-
-    private var footer: some View {
-        HStack {
-            Link(destination: UpdateService.releasesURL) {
-                HStack(spacing: 4) {
-                    Text("版本记录")
-                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
-                }.font(.system(size: 12)).foregroundColor(.secondary)
-            }
-            Spacer()
-            if updates.phase != nil {
-                if updates.phase == "正在下载更新…" {
-                    Button("取消下载", action: updates.cancelDownload).buttonStyle(UpdateButtonStyle(accent: accent))
-                } else {
-                    Text("请稍候…").font(.system(size: 12)).foregroundStyle(.secondary).frame(height: 34)
-                }
-            } else if updates.ready != nil {
-                Button("安装并重启", action: install).buttonStyle(UpdateButtonStyle(accent: accent, prominent: true))
-            } else if updates.hasUpdate {
-                Button("下载更新", action: updates.download).buttonStyle(UpdateButtonStyle(accent: accent, prominent: true)).disabled(updates.checking)
-            } else {
-                Button(updates.checking ? "正在检查…" : "检查更新", action: updates.check)
-                    .buttonStyle(UpdateButtonStyle(accent: accent, prominent: true)).disabled(updates.checking)
-            }
+    var icon: String {
+        switch self {
+        case .appearance: "photo"
+        case .about: "info.circle"
         }
     }
 }
 
-private struct UpdateButtonStyle: ButtonStyle {
-    let accent: Color
-    var prominent = false
-    var compact = false
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovered = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, compact ? 0 : 16).frame(height: compact ? 28 : 34)
-            .foregroundStyle(prominent ? .white : Color.secondary)
-            .background(prominent ? accent.opacity(hovered ? 0.88 : 1) : Color.primary.opacity(hovered ? 0.09 : 0.055), in: RoundedRectangle(cornerRadius: compact ? 14 : 9))
-            .contentShape(Rectangle()).opacity(enabled ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
-            .onHover { hovered = $0 }
+struct ToDoySettingsView: View {
+    @ObservedObject var app: Controller
+    @ObservedObject var updates: UpdateService
+
+    var body: some View {
+        HStack(spacing: 0) {
+            List(selection: $app.settingsSection) {
+                ForEach(SettingsSection.allCases, id: \.self) { section in
+                    Label {
+                        HStack(spacing: 8) {
+                            Text(section.rawValue)
+                            if section == .about && updates.hasUpdate {
+                                Circle().fill(.red).frame(width: 7, height: 7).accessibilityHidden(true)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: section.icon)
+                    }
+                    .accessibilityLabel(section == .about && updates.hasUpdate ? "关于与更新，有新版本" : section.rawValue)
+                    .tag(section)
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .frame(width: 164)
+            .background(.regularMaterial)
+            Divider()
+            Group {
+                switch app.settingsSection {
+                case .appearance:
+                    BackgroundPreferences(settings: app.background)
+                case .about:
+                    SoftwareUpdateView(updates: updates, install: app.installUpdate)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .tint(.teal)
+    }
+}
+
+private struct SoftwareUpdateView: View {
+    @ObservedObject var updates: UpdateService
+    let install: () -> Void
+    @State private var confirmingUpdate = false
+
+    private var busy: Bool { updates.checking || updates.phase != nil }
+
+    private var status: String {
+        switch updates.phase {
+        case .downloading: return "正在下载更新"
+        case .verifying: return "正在校验安装包"
+        case .restarting: return "正在安装并重新启动"
+        case nil: break
+        }
+        if updates.checking { return "正在检查更新" }
+        if updates.ready != nil { return "更新已准备就绪" }
+        if let release = updates.available { return "ToDoy \(release.version) 可用" }
+        if updates.error != nil { return "更新遇到问题" }
+        if updates.hasSkippedUpdate { return "已跳过本次更新" }
+        return updates.lastChecked == nil ? "尚未检查更新" : "已是最新版本"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                VStack(alignment: .leading, spacing: 0) {
+                    updateRow.padding(14)
+                    if let error = updates.error {
+                        Divider().padding(.horizontal, 14)
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.callout).foregroundStyle(.orange)
+                            .textSelection(.enabled).padding(14)
+                    }
+                    if let release = updates.available, !release.notesPreview.isEmpty {
+                        Divider().padding(.horizontal, 14)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("更新摘要").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Link("完整说明", destination: UpdateService.releasesURL.appending(path: "tag/\(release.tag_name)"))
+                                    .font(.callout)
+                            }
+                            Text(.init(release.notesPreview)).font(.callout).textSelection(.enabled)
+                                .lineLimit(4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(14)
+                    }
+                }
+                .background(settingsCard)
+                preferences
+                Link(destination: UpdateService.releasesURL) {
+                    Label("查看 GitHub 版本记录", systemImage: "arrow.up.right")
+                        .font(.callout)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .alert("更新到 ToDoy \(updates.available?.version ?? "")？", isPresented: $confirmingUpdate, presenting: updates.available) { release in
+            Button("稍后", role: .cancel) {}
+            Button("跳过此版本") { updates.skip(release) }
+            Button("立即更新") { updates.download(release, then: install) }
+        } message: { _ in
+            Text("下载和校验完成后，ToDoy 会安装更新并重新启动。任务和设置会保留。")
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().frame(width: 56, height: 56)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("ToDoy").font(.title2.bold())
+                Text("版本 \(updates.currentVersion)")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(16)
+        .background(.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var updateRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                if updates.checking || updates.phase == .verifying || updates.phase == .restarting {
+                    ProgressView().controlSize(.small).frame(width: 22)
+                } else {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 20, weight: .medium)).foregroundStyle(.teal).frame(width: 22)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("软件更新").font(.body.weight(.semibold))
+                    Text(status).font(.callout).foregroundStyle(.secondary)
+                    if let date = updates.lastChecked, !busy {
+                        Text("上次检查 \(date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                updateAction
+            }
+            if updates.phase == .downloading {
+                ProgressView(value: updates.progress) {
+                    Text(updates.progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .accessibilityLabel("下载进度")
+            }
+        }
+    }
+
+    @ViewBuilder private var updateAction: some View {
+        if updates.phase == .downloading {
+            Button("取消下载", action: updates.cancelDownload)
+        } else if updates.phase == nil {
+            if updates.ready != nil {
+                Button("安装并重启", action: install).buttonStyle(.borderedProminent)
+            } else if updates.available != nil && !updates.checking {
+                Button("立即更新…") { confirmingUpdate = true }.buttonStyle(.borderedProminent)
+            } else {
+                Button("检查更新") { updates.check() }.disabled(updates.checking)
+            }
+        }
+    }
+
+    private var preferences: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("自动检查更新").font(.body.weight(.medium))
+                    Text("发现新版本时，通过菜单上的红点提示。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("自动检查更新", isOn: $updates.automatic)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            Divider()
+            DisclosureGroup("更新代理") {
+                VStack(alignment: .leading, spacing: 5) {
+                    TextField("代理地址", text: $updates.proxy, prompt: Text("socks5://127.0.0.1:7897"))
+                        .textFieldStyle(.roundedBorder).disabled(busy)
+                    Text("支持 HTTP / SOCKS5。留空时使用系统代理。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                .padding(.top, 7)
+            }
+        }
+        .padding(14)
+        .background(settingsCard)
+    }
+
+    private var settingsCard: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(.primary.opacity(0.035))
     }
 }
